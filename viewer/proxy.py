@@ -101,34 +101,40 @@ class RtspFixProxy:
 
     @staticmethod
     def _down(camera, client):
-        buf = b""
+        buf = bytearray()
         try:
             while True:
                 data = camera.recv(65536)
                 if not data:
                     break
                 buf += data
-                while buf:
-                    if buf[:1] == b"$":
-                        if len(buf) < 4:
+                out = bytearray()
+                pos = 0
+                size = len(buf)
+                while pos < size:
+                    if buf[pos] == 0x24:
+                        if size - pos < 4:
                             break
-                        n = 4 + int.from_bytes(buf[2:4], "big")
-                        if len(buf) < n:
+                        n = 4 + int.from_bytes(buf[pos + 2 : pos + 4], "big")
+                        if size - pos < n:
                             break
-                        client.sendall(buf[:n])
-                        buf = buf[n:]
+                        out += buf[pos : pos + n]
+                        pos += n
                     else:
-                        i = buf.find(b"\r\n\r\n")
+                        i = buf.find(b"\r\n\r\n", pos)
                         if i < 0:
                             break
-                        head = buf[: i + 4]
+                        head = bytes(buf[pos : i + 4])
                         m = LENGTH_RE.search(head)
                         clen = int(m.group(1)) if m else 0
                         end = i + 4 + clen
-                        if len(buf) < end:
+                        if size < end:
                             break
                         head = TRANSPORT_RE.sub(rb"\1/TCP\2", head)
-                        client.sendall(head + buf[i + 4 : end])
-                        buf = buf[end:]
+                        out += head + buf[i + 4 : end]
+                        pos = end
+                del buf[:pos]
+                if out:
+                    client.sendall(out)
         except OSError:
             pass
